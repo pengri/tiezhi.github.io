@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Airplane Box — 3D Viewer</title>
+<style>
+  :root { color-scheme: light; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #e9e1d5; }
+  #stage {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    background: #f7f5f1;
+    overflow: hidden;
+  }
+  canvas { display: block; position: absolute; inset: 0; }
+  #stage::after {
+    content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+    background: radial-gradient(circle at 50% 44%, rgba(40, 25, 10, 0) 38%, rgba(40, 25, 10, .16) 100%);
+  }
+  .hud {
+    position: absolute; left: 26px; bottom: 22px; z-index: 2;
+    font: 11px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    letter-spacing: .08em; text-transform: uppercase; color: #8d887f;
+    pointer-events: none; user-select: none;
+  }
+  .hud b { display: block; font-weight: 600; color: #4c4841; letter-spacing: .16em; font-size: 12px; }
+  .hint {
+    position: absolute; right: 26px; bottom: 22px; z-index: 2;
+    font: 10px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: #a49f96; letter-spacing: .08em; text-transform: uppercase;
+    pointer-events: none; user-select: none;
+  }
+  #loading {
+    position: absolute; inset: 0; display: grid; place-items: center; z-index: 3;
+    background: #f7f5f1; color: #8d887f;
+    font: 11px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    letter-spacing: .2em; text-transform: uppercase;
+    transition: opacity .5s ease;
+  }
+  #loading.hidden { opacity: 0; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="loading">Loading</div>
+  <div class="hud"><b>Airplane Box</b>335 × 325 × 26 mm · 2 mm board · side inset 4 mm · single-layer wrap · rounded folds · printed labels</div>
+  <div class="hint">Drag to orbit · scroll to zoom</div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+const stage = document.getElementById('stage');
+const params = new URLSearchParams(location.search);
+if (params.has('shot')) {
+  document.querySelector('.hud').style.display = 'none';
+  document.querySelector('.hint').style.display = 'none';
+}
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(stage.clientWidth, stage.clientHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.88;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+stage.insertBefore(renderer.domElement, stage.firstChild);
+
+const scene = new THREE.Scene();
+const composer = new EffectComposer(renderer);
+scene.background = new THREE.Color(0xcdbca6);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.38;
+
+const camera = new THREE.PerspectiveCamera(32, window.innerWidth / window.innerHeight, 0.01, 20);
+camera.position.set(-0.626, 0.673, 1.342);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0.0, 0.013, 0.0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 0.45;
+controls.maxDistance = 4.0;
+controls.maxPolarAngle = Math.PI * 0.49;
+controls.update();
+
+let userInteracted = false;
+controls.addEventListener('start', () => { userInteracted = true; });
+
+function fitCamera() {
+  const target = new THREE.Vector3(0.0, 0.013, 0.0);
+  const dir = camera.position.clone().sub(target).normalize();
+  const aspect = stage.clientWidth / Math.max(stage.clientHeight, 1);
+  const hTan = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) * aspect;
+  const distance = THREE.MathUtils.clamp(0.98 / (2.0 * hTan * 0.80), 0.9, 3.2);
+  camera.position.copy(target).addScaledVector(dir, distance);
+  controls.target.copy(target);
+  controls.update();
+}
+fitCamera();
+
+composer.addPass(new RenderPass(scene, camera));
+composer.addPass(new OutputPass());
+
+// User-supplied light wood desk texture
+const woodTexture = new THREE.TextureLoader().load('./wood-desk.jpg', (tex) => {
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 3);
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+});
+woodTexture.colorSpace = THREE.SRGBColorSpace;
+woodTexture.wrapS = woodTexture.wrapT = THREE.RepeatWrapping;
+woodTexture.repeat.set(3, 3);
+woodTexture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+
+
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(12, 8),
+  new THREE.MeshBasicMaterial({ map: woodTexture, color: 0xffffff })
+);
+floor.rotation.x = -Math.PI / 2;
+floor.position.set(0, -0.0003, -0.2);
+scene.add(floor);
+
+// Invisible shadow catcher over the unlit wood texture
+const shadowFloor = new THREE.Mesh(
+  new THREE.PlaneGeometry(12, 8),
+  new THREE.ShadowMaterial({ color: 0x3a2a1a, opacity: 0.30 })
+);
+shadowFloor.rotation.x = -Math.PI / 2;
+shadowFloor.position.set(0, -0.0001, -0.2);
+shadowFloor.receiveShadow = true;
+scene.add(shadowFloor);
+
+// Soft product-photo lighting
+const key = new THREE.DirectionalLight(0xfff9f0,0.65);
+key.position.set(-0.9, 1.45, -0.25);
+key.castShadow = true;
+key.shadow.mapSize.set(4096, 4096);
+key.shadow.camera.left = -0.85;
+key.shadow.camera.right = 0.85;
+key.shadow.camera.top = 0.85;
+key.shadow.camera.bottom = -0.85;
+key.shadow.camera.near = 0.1;
+key.shadow.camera.far = 3.5;
+key.shadow.bias = -0.004;
+key.shadow.normalBias = 0.0012;
+key.shadow.radius = 4;
+scene.add(key);
+
+const fill = new THREE.DirectionalLight(0xf0f5ff, 0.60);
+fill.position.set(-0.7, 0.6, 0.9);
+scene.add(fill);
+
+const rim = new THREE.DirectionalLight(0xffffff, 0.2);
+rim.position.set(-1.2, 0.35, 0);
+scene.add(rim);
+
+const hemi = new THREE.HemisphereLight(0xffffff, 0xdcd6cb, 0.20);
+scene.add(hemi);
+
+const loader = new GLTFLoader();
+loader.load('./airplane_box_335x325x26.glb?v=28', (gltf) => {
+  const model = gltf.scene;
+  model.traverse((o) => {
+    if (o.isMesh) {
+      const isLabel = /Label/.test(o.name);
+      o.castShadow = !isLabel;
+      o.receiveShadow = !isLabel;
+      const m = o.material;
+      m.emissive.setRGB(0, 0, 0);
+      m.emissiveIntensity = 0.0;
+      m.emissiveMap = null;
+      m.envMapIntensity = 1.0;
+      const maxAniso = renderer.capabilities.getMaxAnisotropy();
+      for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
+        const t = m[key];
+        if (t) { t.anisotropy = maxAniso; t.needsUpdate = true; }
+      }
+      if (m.normalScale) m.normalScale.set(0.38, 0.38);
+      m.needsUpdate = true;
+    }
+  });
+  scene.add(model);
+  window.__model = model;
+
+  const model2 = model.clone(true)
+
+  model2.position.x += 0.3
+  model2.rotation.x = Math.PI
+  model2.position.y += 0.026
+  model.position.x -= 0.3
+
+  scene.add(model2)
+
+  document.getElementById('loading').classList.add('hidden');
+  window.__READY__ = true;
+  composer.render();
+}, undefined, (err) => {
+  document.getElementById('loading').textContent = 'Failed to load model';
+  console.error(err);
+});
+
+function resize() {
+  const w = stage.clientWidth;
+  const h = stage.clientHeight;
+  camera.aspect = w / Math.max(h, 1);
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+  composer.setSize(w, h);
+  if (!userInteracted) fitCamera();
+}
+window.addEventListener('resize', resize);
+
+function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  composer.render();
+}
+animate();
+window.__THREE = THREE;
+window.__cam = camera;
+window.__controls = controls;
+</script>
+</body>
+</html>
